@@ -497,6 +497,63 @@ func (s *Store) AddUserSamples(ctx context.Context, hour int64, bytes map[string
 	return err
 }
 
+func (s *Store) RenameClientHistory(ctx context.Context, oldEmail, newEmail string) error {
+	if oldEmail == newEmail {
+		return nil
+	}
+	// Hourly buckets: each one is added to the bucket of the same hour under the new name.
+	cur, err := s.userSamples.Find(ctx, bson.M{"email": oldEmail})
+	if err != nil {
+		return err
+	}
+	var samples []struct {
+		ID    string    `bson:"_id"`
+		Hour  int64     `bson:"hour"`
+		Bytes int64     `bson:"bytes"`
+		At    time.Time `bson:"at"`
+	}
+	if err := cur.All(ctx, &samples); err != nil {
+		return err
+	}
+	if len(samples) > 0 {
+		models := make([]mongo.WriteModel, 0, len(samples)*2)
+		for _, d := range samples {
+			models = append(models,
+				mongo.NewUpdateOneModel().SetFilter(bson.M{"_id": userSampleID(d.Hour, newEmail)}).
+					SetUpdate(bson.M{"$inc": bson.M{"bytes": d.Bytes}, "$set": bson.M{"hour": d.Hour, "email": newEmail, "at": d.At}}).SetUpsert(true),
+				mongo.NewDeleteOneModel().SetFilter(bson.M{"_id": d.ID}))
+		}
+		if _, err := s.userSamples.BulkWrite(ctx, models); err != nil {
+			return err
+		}
+	}
+	// Per-server traffic: one row per (server, client), added to the row under the new name when there is one.
+	cur, err = s.srvTraffic.Find(ctx, bson.M{"email": oldEmail})
+	if err != nil {
+		return err
+	}
+	var rows []srvTrafficDoc
+	if err := cur.All(ctx, &rows); err != nil {
+		return err
+	}
+	if len(rows) > 0 {
+		models := make([]mongo.WriteModel, 0, len(rows)*2)
+		for _, r := range rows {
+			upd := bson.M{"$inc": bson.M{"up": r.Up, "down": r.Down}, "$setOnInsert": bson.M{"serverId": r.ServerID, "email": newEmail}}
+			if r.LastActiveAt != nil {
+				upd["$max"] = bson.M{"lastActiveAt": *r.LastActiveAt}
+			}
+			models = append(models,
+				mongo.NewUpdateOneModel().SetFilter(bson.M{"_id": r.ServerID + "\x00" + newEmail}).SetUpdate(upd).SetUpsert(true),
+				mongo.NewDeleteOneModel().SetFilter(bson.M{"_id": r.ID}))
+		}
+		if _, err := s.srvTraffic.BulkWrite(ctx, models); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) UserTrafficSince(ctx context.Context, fromHour int64) (map[string]int64, error) {
 	cur, err := s.userSamples.Aggregate(ctx, bson.A{
 		bson.M{"$match": bson.M{"hour": bson.M{"$gte": fromHour}}},

@@ -640,3 +640,104 @@ func TestClientsGetNumbersInTheOrderTheyWereMadeAndNeverReuseThem(t *testing.T) 
 		t.Fatalf("the number is not for the form to change: %v", got)
 	}
 }
+
+func TestPaymentTurnsATestClientIntoAPayingOneAndKeepsTheLink(t *testing.T) {
+	ctx := context.Background()
+	e := newServersEnv(t)
+	svc := e.svc
+	now := *e.now
+	day := 24 * time.Hour
+	make := func(email string, expires time.Time) *model.Client {
+		t.Helper()
+		end := expires
+		c, err := svc.CreateClient(ctx, model.Client{Email: email, Enable: true, Trial: true, TelegramID: 777, ExpiryAt: &end, TotalBytes: 5 << 30})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	// Paying during the test period: the 30 days come on top of what is left, the name and the status change, the link stays.
+	c := make("trial_tg777", now.Add(5*day))
+	_ = svc.Store.AddServerTraffic(ctx, e.srv.ID, map[string]store.Traffic{"trial_tg777": {Up: 10, Down: 20}}, now.Add(-time.Hour))
+	_ = svc.Store.AddUserSamples(ctx, now.Unix()/3600, map[string]int64{"trial_tg777": 30})
+	res, err := svc.ActivateClient(ctx, c.ID, ActivateInput{Days: 30, OrderID: "o-1", TotalBytes: new(int64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := res.Client
+	if !res.Applied || !res.Renamed || got.Email != "user_tg777" || got.Trial || !got.Enable {
+		t.Fatalf("%+v", res)
+	}
+	if want := now.Add(35 * day); got.ExpiryAt == nil || !got.ExpiryAt.Equal(want) {
+		t.Fatalf("the days are added to the rest of the test period: %v, want %v", got.ExpiryAt, want)
+	}
+	if got.TotalBytes != 0 || got.SubID != c.SubID || got.UUID != c.UUID || got.ID != c.ID || got.Num != c.Num || got.TelegramID != 777 {
+		t.Fatalf("the link, keys and number stay, the limit was lifted: %+v", got)
+	}
+	rows, _ := svc.Store.ListServerTraffic(ctx, e.srv.ID)
+	if len(rows) != 1 || rows[0].Email != "user_tg777" || rows[0].Down != 20 || rows[0].LastActiveAt == nil {
+		t.Fatalf("the history moved to the new name: %+v", rows)
+	}
+	if m, _ := svc.Store.UserTrafficSince(ctx, 0); m["user_tg777"] != 30 || m["trial_tg777"] != 0 {
+		t.Fatalf("the hourly buckets moved too: %v", m)
+	}
+
+	// The same payment reported again changes nothing.
+	again, err := svc.ActivateClient(ctx, c.ID, ActivateInput{Days: 30, OrderID: "o-1"})
+	if err != nil || again.Applied || !again.Client.ExpiryAt.Equal(*got.ExpiryAt) {
+		t.Fatalf("an order is applied once: %v %+v", err, again)
+	}
+	// A new payment extends from the end of the paid period; the name stays.
+	next, _ := svc.ActivateClient(ctx, c.ID, ActivateInput{Days: 30, OrderID: "o-2"})
+	if next.Renamed || next.Client.Email != "user_tg777" || !next.Client.ExpiryAt.Equal(now.Add(65*day)) {
+		t.Fatalf("%+v", next.Client)
+	}
+	// Editing the client in the form does not forget the payments.
+	edited := *next.Client
+	edited.Comment = "x"
+	edited.Orders = nil
+	if _, err := svc.UpdateClient(ctx, c.ID, edited); err != nil {
+		t.Fatal(err)
+	}
+	if back, _ := svc.ActivateClient(ctx, c.ID, ActivateInput{Days: 30, OrderID: "o-2"}); back.Applied {
+		t.Fatal("the remembered orders survive an edit")
+	}
+
+	// A test that ran out half a year ago: the customer comes back, pays, and gets 30 days from today.
+	old := make("trial_tg888", now.Add(-200*day))
+	r2, err := svc.ActivateClient(ctx, old.ID, ActivateInput{Days: 30, OrderID: "o-3"})
+	if err != nil || r2.Client.Email != "user_tg888" || r2.Client.Trial || !r2.Client.ExpiryAt.Equal(now.Add(30*day)) {
+		t.Fatalf("%v %+v", err, r2)
+	}
+	if sv, _ := svc.Store.GetClient(ctx, old.ID); sv.Status(now) != "active" {
+		t.Fatalf("the client works again: %q", sv.Status(now))
+	}
+
+	// A limit that was used up stays a problem unless the payment lifts it: the caller is told.
+	capped := make("trial_tg999", now.Add(day))
+	_ = svc.Store.AddTraffic(ctx, map[string]store.Traffic{"trial_tg999": {Up: 3 << 30, Down: 3 << 30}})
+	r3, _ := svc.ActivateClient(ctx, capped.ID, ActivateInput{Days: 30})
+	if !strings.Contains(r3.Warning, "totalBytes") {
+		t.Fatalf("%+v", r3)
+	}
+
+	// Refusals: a taken name, bad days, a bad order id, an unknown client.
+	taken := make("trial_tg555", now.Add(day))
+	if _, err := svc.ActivateClient(ctx, taken.ID, ActivateInput{Days: 30, Name: "user_tg777"}); err == nil {
+		t.Error("a name that belongs to another client is refused")
+	}
+	for _, in := range []ActivateInput{{Days: 0}, {Days: 4000}, {Days: 30, OrderID: "bad id!"}, {Days: 30, TotalBytes: func() *int64 { n := int64(-1); return &n }()}} {
+		if _, err := svc.ActivateClient(ctx, taken.ID, in); !isInvalid(err) {
+			t.Errorf("%+v must be refused: %v", in, err)
+		}
+	}
+	if _, err := svc.ActivateClient(ctx, "nope", ActivateInput{Days: 30}); err == nil {
+		t.Error("unknown client")
+	}
+	// A client that is not a test one keeps its own name.
+	plain, _ := svc.CreateClient(ctx, model.Client{Email: "alice", Enable: true})
+	if r, err := svc.ActivateClient(ctx, plain.ID, ActivateInput{Days: 7}); err != nil || r.Renamed || r.Client.Email != "alice" {
+		t.Fatalf("%v %+v", err, r)
+	}
+}

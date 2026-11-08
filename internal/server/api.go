@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"anypanel2/internal/model"
@@ -35,6 +36,7 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/clients/{id}", a(s.getClient))
 	mux.HandleFunc("PUT /api/clients/{id}", a(s.updateClient))
 	mux.HandleFunc("DELETE /api/clients/{id}", a(s.deleteClient))
+	mux.HandleFunc("POST /api/clients/{id}/activate", a(s.activateClient))
 	mux.HandleFunc("POST /api/clients/{id}/reset-traffic", a(s.resetTraffic))
 	mux.HandleFunc("POST /api/clients/{id}/devices/{hwid}/block", a(s.blockDevice))
 	mux.HandleFunc("DELETE /api/clients/{id}/devices/{hwid}", a(s.deleteDevice))
@@ -247,6 +249,15 @@ func (s *Server) realityKeys(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) listClients(w http.ResponseWriter, r *http.Request) {
 	v, err := s.svc.ListClients(r.Context())
+	// ?telegramId=N narrows the list to the client of that Telegram account.
+	if q := r.URL.Query().Get("telegramId"); q != "" && err == nil {
+		id, perr := strconv.ParseInt(q, 10, 64)
+		if perr != nil || id <= 0 {
+			writeError(w, http.StatusBadRequest, "telegramId must be a positive number")
+			return
+		}
+		v = slices.DeleteFunc(v, func(c model.Client) bool { return c.TelegramID != id })
+	}
 	s.respond(w, v, err)
 }
 
@@ -297,6 +308,16 @@ func (s *Server) updateClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := s.svc.UpdateClient(r.Context(), r.PathValue("id"), c)
+	s.finish(w, v, err)
+}
+
+// activateClient starts a paid subscription on a client (a test one, or one that has run out): see panel.ActivateClient.
+func (s *Server) activateClient(w http.ResponseWriter, r *http.Request) {
+	in, ok := decode[panel.ActivateInput](w, r)
+	if !ok {
+		return
+	}
+	v, err := s.svc.ActivateClient(r.Context(), r.PathValue("id"), in)
 	s.finish(w, v, err)
 }
 

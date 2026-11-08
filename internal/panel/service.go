@@ -566,7 +566,7 @@ func (s *Service) UpdateClient(ctx context.Context, id string, c model.Client) (
 	if c.SubID == "" {
 		c.SubID = old.SubID
 	}
-	c.ID, c.CreatedAt, c.Up, c.Down, c.Num = old.ID, old.CreatedAt, old.Up, old.Down, old.Num
+	c.ID, c.CreatedAt, c.Up, c.Down, c.Num, c.Orders = old.ID, old.CreatedAt, old.Up, old.Down, old.Num, old.Orders
 	c.Devices = old.Devices // changed only through the device endpoints
 	if err := s.putClient(ctx, c); err != nil {
 		return nil, err

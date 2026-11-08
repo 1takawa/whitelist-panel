@@ -114,6 +114,9 @@ type Store interface {
 	// sums those buckets from the given hour on. They feed the dashboard's top lists over a day and a week.
 	AddUserSamples(ctx context.Context, hour int64, bytes map[string]int64) error
 	UserTrafficSince(ctx context.Context, fromHour int64) (map[string]int64, error)
+	// RenameClientHistory moves what is kept under a client's name (its per-server traffic and hourly buckets) to the new name,
+	// adding it to whatever is already kept there, so a renamed client keeps its history.
+	RenameClientHistory(ctx context.Context, oldEmail, newEmail string) error
 
 	// Secrets (API token hash, Telegram token) are kept apart from the settings the UI can read.
 	GetSecrets(ctx context.Context) (*model.Secrets, error)

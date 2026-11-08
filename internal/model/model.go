@@ -181,6 +181,8 @@ type Client struct {
 	// Num is the client's own number in the order they were made: 1, 2, 3… It is given once and never reused, so a number
 	// kept in a conversation with a subscriber stays theirs after others are deleted.
 	Num int `json:"num" bson:"num"`
+	// Orders are the payments already applied to the client (the last few), so a payment reported twice is applied once.
+	Orders []string `json:"orders,omitempty" bson:"orders,omitempty"`
 
 	// LastActiveAt is the last time the client moved traffic (set by the traffic poll); "online" means recent.
 	LastActiveAt *time.Time `json:"lastActiveAt" bson:"lastActiveAt"`

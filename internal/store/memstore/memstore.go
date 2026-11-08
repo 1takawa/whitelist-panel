@@ -386,6 +386,36 @@ func (s *Store) AddUserSamples(_ context.Context, hour int64, bytes map[string]i
 	return nil
 }
 
+func (s *Store) RenameClientHistory(_ context.Context, oldEmail, newEmail string) error {
+	if oldEmail == newEmail {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.userSamp {
+		if n, ok := m[oldEmail]; ok {
+			m[newEmail] += n
+			delete(m, oldEmail)
+		}
+	}
+	for key, v := range s.srvTraffic {
+		if v.Email != oldEmail {
+			continue
+		}
+		delete(s.srvTraffic, key)
+		nk := v.ServerID + "\x00" + newEmail
+		if cur, ok := s.srvTraffic[nk]; ok {
+			v.Up, v.Down = v.Up+cur.Up, v.Down+cur.Down
+			if cur.LastActiveAt != nil && (v.LastActiveAt == nil || cur.LastActiveAt.After(*v.LastActiveAt)) {
+				v.LastActiveAt = cur.LastActiveAt
+			}
+		}
+		v.Email = newEmail
+		s.srvTraffic[nk] = v
+	}
+	return nil
+}
+
 func (s *Store) UserTrafficSince(_ context.Context, fromHour int64) (map[string]int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

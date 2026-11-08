@@ -499,3 +499,37 @@ func TestUpdateAndCertificateEndpointsAreSessionOnly(t *testing.T) {
 		t.Fatalf("no updater here: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestPaymentActivatesATestClientViaTheAPI(t *testing.T) {
+	e := newEnv(t, false)
+	tok := e.newToken(t)
+	rec := do(e.h, http.MethodPost, "/api/clients", `{"email":"trial_tg4242","enable":true,"trial":true,"telegramId":4242,"expiryAt":"`+time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339)+`"}`, nil, bearer(tok))
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var made struct{ Item struct{ ID string } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &made)
+	do(e.h, http.MethodPost, "/api/clients", `{"email":"other","telegramId":1}`, nil, bearer(tok))
+
+	list := do(e.h, http.MethodGet, "/api/clients?telegramId=4242", "", nil, bearer(tok))
+	if list.Code != 200 || !strings.Contains(list.Body.String(), "trial_tg4242") || strings.Contains(list.Body.String(), `"other"`) {
+		t.Fatalf("the list is narrowed to the Telegram account: %d %s", list.Code, list.Body)
+	}
+	if bad := do(e.h, http.MethodGet, "/api/clients?telegramId=abc", "", nil, bearer(tok)); bad.Code != 400 {
+		t.Fatalf("a bad id: %d", bad.Code)
+	}
+
+	url := "/api/clients/" + made.Item.ID + "/activate"
+	if r := do(e.h, http.MethodPost, url, `{"days":30,"orderId":"pay-1"}`, nil, bearer(tok)); r.Code != 200 || !strings.Contains(r.Body.String(), "user_tg4242") {
+		t.Fatalf("%d %s", r.Code, r.Body)
+	}
+	if r := do(e.h, http.MethodPost, url, `{"days":0}`, nil, bearer(tok)); r.Code != 400 {
+		t.Fatalf("days are required: %d", r.Code)
+	}
+	if r := do(e.h, http.MethodPost, "/api/clients/nope/activate", `{"days":30}`, nil, bearer(tok)); r.Code != 404 {
+		t.Fatalf("unknown client: %d", r.Code)
+	}
+	if r := do(e.h, http.MethodPost, url, `{"days":30}`, nil, nil); r.Code != 401 {
+		t.Fatalf("no token: %d", r.Code)
+	}
+}
