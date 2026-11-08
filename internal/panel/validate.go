@@ -444,6 +444,10 @@ func normalizeSubSettings(s *model.SubSettings) error {
 	if s.Domain != "" && !isHost(s.Domain) {
 		return invalid("subscription domain %q is not a valid hostname", s.Domain)
 	}
+	s.MirrorServerID = strings.TrimSpace(s.MirrorServerID)
+	if s.MirrorServerID != "" && s.Domain == "" {
+		return invalid("to pass the subscription through a node, set the subscription domain first")
+	}
 	if s.MoveToDomain && s.Domain == "" {
 		return invalid("to move the apps to a new domain, set the subscription domain first")
 	}

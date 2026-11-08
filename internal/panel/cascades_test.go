@@ -885,14 +885,75 @@ func TestSubscriptionDomainBecomesACaddySiteAndIsCheckedAgainstThisServer(t *tes
 	// The check: no record, a record for another server, a record for this one that does not answer yet.
 	svc.PublicIP = func(context.Context) (string, error) { return "203.0.113.10", nil }
 	svc.LookupHost = func(context.Context, string) ([]string, error) { return nil, errors.New("no such host") }
-	if v, err := svc.CheckSubDomain(ctx, "subs.example.com"); err != nil || v.OK || !strings.Contains(v.Problem, "A-записи") {
+	if v, err := svc.CheckSubDomain(ctx, "subs.example.com", ""); err != nil || v.OK || !strings.Contains(v.Problem, "A-записи") {
 		t.Fatalf("%v %+v", err, v)
 	}
 	svc.LookupHost = func(context.Context, string) ([]string, error) { return []string{"198.51.100.7"}, nil }
-	if v, _ := svc.CheckSubDomain(ctx, "subs.example.com"); v.OK || !strings.Contains(v.Problem, "198.51.100.7") || !strings.Contains(v.Problem, "203.0.113.10") {
+	if v, _ := svc.CheckSubDomain(ctx, "subs.example.com", ""); v.OK || !strings.Contains(v.Problem, "198.51.100.7") || !strings.Contains(v.Problem, "203.0.113.10") {
 		t.Fatalf("%+v", v)
 	}
-	if _, err := svc.CheckSubDomain(ctx, "not a host"); !isInvalid(err) {
+	if _, err := svc.CheckSubDomain(ctx, "not a host", ""); !isInvalid(err) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestSubscriptionCanBePassedThroughANode(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, nodeID, sni, _ := cascadeEnvFull(t)
+	fi := svc.Installer.(*fakeInstaller)
+	svc.PublicIP = func(context.Context) (string, error) { return "203.0.113.10", nil }
+	svc.PanelListen = "127.0.0.1:28270"
+	set, _ := svc.GetSettings(ctx)
+
+	set.Subscription.MirrorServerID = nodeID
+	if _, err := svc.PutSettings(ctx, *set); !isInvalid(err) {
+		t.Fatalf("a node needs a domain to carry: %v", err)
+	}
+	set.Subscription.Domain = "subs.example.com"
+	set.Subscription.MirrorServerID = "no-such-node"
+	if _, err := svc.PutSettings(ctx, *set); !isInvalid(err) {
+		t.Fatalf("an unknown node is refused: %v", err)
+	}
+
+	set.Subscription.MirrorServerID = nodeID
+	if _, err := svc.PutSettings(ctx, *set); err != nil {
+		t.Fatal(err)
+	}
+	want := nodeinstall.SNISite{Domain: "subs.example.com", Upstream: "203.0.113.10:443"}
+	if sites := fi.sni["203.0.113.20"]; !slices.Contains(sites, want) {
+		t.Fatalf("the node passes the domain on to this server: %+v", fi.sni)
+	}
+	if len(sni.sites) != 1 || sni.sites[0].Domain != "subs.example.com" || sni.sites[0].Proxy == "" {
+		t.Fatalf("this server's Caddy still answers for the domain: %+v", sni.sites)
+	}
+
+	// The check wants the record to point at the node, not at this server.
+	svc.LookupHost = func(context.Context, string) ([]string, error) { return []string{"203.0.113.10"}, nil }
+	v, err := svc.CheckSubDomain(ctx, "subs.example.com", nodeID)
+	if err != nil || v.OK || !strings.Contains(v.Problem, "203.0.113.20") || !strings.Contains(v.Problem, "Cloudflare") {
+		t.Fatalf("%v %+v", err, v)
+	}
+	svc.LookupHost = func(context.Context, string) ([]string, error) { return []string{"203.0.113.20"}, nil }
+	if v, _ := svc.CheckSubDomain(ctx, "subs.example.com", nodeID); strings.Contains(v.Problem, "нужен адрес") || len(v.Main) != 1 || v.Main[0] != "203.0.113.20" {
+		t.Fatalf("the record points at the node: %+v", v)
+	}
+
+	// Dropping the node takes the domain off its nginx.
+	set.Subscription.MirrorServerID = ""
+	if _, err := svc.PutSettings(ctx, *set); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(fi.sni["203.0.113.20"], func(s nodeinstall.SNISite) bool { return s.Domain == "subs.example.com" }) {
+		t.Fatalf("%+v", fi.sni)
+	}
+
+	// A refusal of the node is told, and the settings are saved.
+	fi.sniErr = errors.New("nginx said no")
+	set.Subscription.MirrorServerID = nodeID
+	if _, err := svc.PutSettings(ctx, *set); err == nil || !strings.Contains(err.Error(), "nginx said no") {
+		t.Fatalf("%v", err)
+	}
+	if got, _ := svc.GetSettings(ctx); got.Subscription.MirrorServerID != nodeID {
+		t.Fatal("saved")
 	}
 }

@@ -859,17 +859,43 @@ func (s *Service) PutSettings(ctx context.Context, v model.Settings) (*model.Set
 		v.XrayProfile = cur.XrayProfile                               // saved on its own page, never by the settings form
 		v.Subscription.Preview.Image = cur.Subscription.Preview.Image // uploaded through its own endpoint
 	}
-	var oldSub string
+	if id := v.Subscription.MirrorServerID; id != "" {
+		sv, err := s.Store.GetServer(ctx, id)
+		if err != nil {
+			return nil, invalid("узел для подписки не найден")
+		}
+		if sv.SSHKey == "" {
+			return nil, invalid("узел «%s» ставился не из панели: у неё нет ключа, чтобы настроить его nginx", sv.Name)
+		}
+	}
+	var oldSub, oldMirror string
+	var syncErr error // told to the caller at the end, after the rest has been done
 	if cur, err := s.settings(ctx); err == nil {
-		oldSub = cur.Subscription.Domain
+		oldSub, oldMirror = cur.Subscription.Domain, cur.Subscription.MirrorServerID
 	}
 	if err := s.Store.PutSettings(ctx, v); err != nil {
 		return nil, err
 	}
-	// A new or removed subscription domain changes what Caddy serves. The settings are saved either way; a failure is told.
-	if v.Subscription.Domain != oldSub {
+	// A new or removed subscription domain changes what Caddy serves, a node chosen or dropped changes what that node's nginx
+	// passes on. The settings are saved either way; a failure is told.
+	if v.Subscription.Domain != oldSub || v.Subscription.MirrorServerID != oldMirror {
+		var problems []string
 		if err := s.syncSNILocked(ctx); err != nil {
-			return &v, invalid("настройки сохранены, но домен подписки не подключён: %v", err)
+			problems = append(problems, "домен подписки не подключён на главном сервере: "+err.Error())
+		}
+		nodes := []string{}
+		for _, id := range []string{oldMirror, v.Subscription.MirrorServerID} { // the one that drops the domain, the one that takes it
+			if id != "" && !slices.Contains(nodes, id) {
+				nodes = append(nodes, id)
+			}
+		}
+		for _, id := range nodes {
+			if err := s.syncSNI(ctx, id); err != nil {
+				problems = append(problems, "узел не настроен: "+err.Error())
+			}
+		}
+		if len(problems) > 0 {
+			syncErr = invalid("настройки сохранены, но %s", strings.Join(problems, "; "))
 		}
 	}
 	// Calendar expiry and the time zone change who may connect, so Xray is re-synced (a no-op when nothing changed).
@@ -879,7 +905,7 @@ func (s *Service) PutSettings(ctx context.Context, v model.Settings) (*model.Set
 		}
 	}
 	s.ReloadTelegram(ctx)
-	return &v, nil
+	return &v, syncErr
 }
 
 // ---- template preview ----

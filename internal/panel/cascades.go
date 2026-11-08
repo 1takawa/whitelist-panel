@@ -803,6 +803,14 @@ func (s *Service) syncSNIWith(ctx context.Context, entryServerID string, list []
 	for _, st := range sites {
 		ns = append(ns, nodeinstall.SNISite{Domain: st.Domain, Port: st.Port})
 	}
+	// The node chosen to carry the subscription domain passes it on to this server.
+	if set, err := s.settings(ctx); err == nil && set.Subscription.MirrorServerID == entryServerID && set.Subscription.Domain != "" {
+		ip, err := s.publicIP(ctx)
+		if err != nil || ip == "" {
+			return errors.New("не удалось узнать внешний адрес этого сервера")
+		}
+		ns = append(ns, nodeinstall.SNISite{Domain: set.Subscription.Domain, Upstream: ip + ":443"})
+	}
 	var lines []string
 	err = s.installer().SyncSNI(ctx, nodeTarget(*sv), ns, func(l string) { lines = append(lines, l) })
 	if err != nil {

@@ -4,16 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
 
-// SNISite is one extra REALITY domain served by a node's nginx on port 443: Port is the loopback port of its Xray
-// connection.
+// SNISite is one extra domain served by a node's nginx on port 443: Port is the loopback port of its Xray connection.
+// With Upstream set ("203.0.113.5:443") the domain is instead passed on to that address as it is, byte for byte: the node
+// answers nothing itself and holds no certificate, the connection ends at the other server. The panel uses it to give
+// the subscription domain the node's address, which the networks that block the main server still reach.
 type SNISite struct {
-	Domain string
-	Port   int
+	Domain   string
+	Port     int
+	Upstream string
 }
+
+var upstreamRe = regexp.MustCompile(`^(\d{1,3}\.){3}\d{1,3}:\d{1,5}$`)
 
 // SNIScript is the shell script that makes a node's nginx (the nginx-SNI scheme: /etc/nginx/stream-enabled/stream.conf
 // with the map $sni_name and the upstream xray) send each of the sites' domains to its own Xray port. It owns two small
@@ -27,9 +33,17 @@ func SNIScript(sites []SNISite) (string, error) {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Domain < sorted[j].Domain })
 	var m, u strings.Builder
 	seen := map[int]bool{}
-	for _, s := range sorted {
+	for i, s := range sorted {
 		if !ValidDomain(s.Domain) {
 			return "", fmt.Errorf("неверный домен: %q", s.Domain)
+		}
+		if s.Upstream != "" {
+			if !upstreamRe.MatchString(s.Upstream) {
+				return "", fmt.Errorf("неверный адрес для пересылки: %q", s.Upstream)
+			}
+			fmt.Fprintf(&m, "    %s  fwd%d;\n", s.Domain, i)
+			fmt.Fprintf(&u, "    upstream fwd%d { server %s; }\n", i, s.Upstream)
+			continue
 		}
 		if s.Port < 1 || s.Port > 65535 {
 			return "", errors.New("неверный порт Xray")

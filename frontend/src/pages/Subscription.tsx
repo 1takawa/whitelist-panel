@@ -5,7 +5,7 @@ import TemplateField from '../components/TemplateField'
 import { Alert, Button, Card, Field, Input, PageHeader, Select, StatusChip, Toggle } from '../components/ui'
 import AppPreview, { type AppId } from '../components/AppPreview'
 import { useLoad, useMediaQuery } from '../hooks'
-import type { LinkPreview, PageSettings, ProfileMode, Settings, SubSettings, TemplateToken } from '../types'
+import type { LinkPreview, PageSettings, ProfileMode, ServerInfo, Settings, SubSettings, TemplateToken } from '../types'
 import FormatsTab from './subscription/FormatsTab'
 import HappTab from './subscription/HappTab'
 import IncyTab from './subscription/IncyTab'
@@ -137,7 +137,7 @@ export default function Subscription() {
               <Field label="Домен подписки" hint="Если пусто — домен панели. Нужен, когда подписку отдают через другой домен, например за CDN.">
                 <Input value={sub.domain} onChange={(e) => set({ domain: e.target.value })} placeholder={form.panelDomain || 'sub.example.com'} />
               </Field>
-              <SubDomainBlock domain={sub.domain} panelDomain={form.panelDomain} move={sub.moveToDomain ?? false} onMove={(v) => set({ moveToDomain: v })} providerId={sub.happ.providerId} />
+              <SubDomainBlock domain={sub.domain} panelDomain={form.panelDomain} move={sub.moveToDomain ?? false} onMove={(v) => set({ moveToDomain: v })} providerId={sub.happ.providerId} mirror={sub.mirrorServerId ?? ''} onMirror={(v) => set({ mirrorServerId: v })} />
               <Field label="Полный адрес (URI)" hint="Переопределяет домен и путь целиком, например https://edge.example.com/prefix/. Адрес только подставляется в ссылки: маршрутизацию на него настраиваете вы.">
                 <Input value={sub.uri} onChange={(e) => set({ uri: e.target.value })} placeholder="https://" />
               </Field>
@@ -321,7 +321,8 @@ export default function Subscription() {
 
 // What to do with a separate subscription domain: it is connected to the web server when the settings are saved, can be
 // checked, and the Happ users can be moved to it without a new link.
-function SubDomainBlock({ domain, panelDomain, move, onMove, providerId }: { domain: string; panelDomain: string; move: boolean; onMove: (v: boolean) => void; providerId: string }) {
+function SubDomainBlock({ domain, panelDomain, move, onMove, providerId, mirror, onMirror }: { domain: string; panelDomain: string; move: boolean; onMove: (v: boolean) => void; providerId: string; mirror: string; onMirror: (id: string) => void }) {
+  const servers = useLoad<ServerInfo[]>('/api/servers')
   const [res, setRes] = useState<{ ok: boolean; message?: string; problem?: string; addresses: string[] } | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -331,7 +332,7 @@ function SubDomainBlock({ domain, panelDomain, move, onMove, providerId }: { dom
     setBusy(true)
     setErr('')
     try {
-      setRes(await api('/api/settings/check-sub-domain', { method: 'POST', body: { domain } }))
+      setRes(await api('/api/settings/check-sub-domain', { method: 'POST', body: { domain, mirrorServerId: mirror } }))
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
@@ -345,6 +346,17 @@ function SubDomainBlock({ domain, panelDomain, move, onMove, providerId }: { dom
         Домен подключается к веб-серверу при сохранении, сертификат выпускается сам. На нём открываются только подписки и их страница, панели там нет. Старые ссылки на домен панели продолжают работать.
         Нужна A-запись домена на адрес этого сервера.
       </p>
+      <Field label="Через какой сервер открывать подписку" hint="Если с мобильного интернета в России главный сервер не открывается, подписку можно отдавать через узел, чей адрес доступен: узел пересылает запросы главному серверу, сертификат остаётся на нём. Тогда A-запись домена нужно указать на IP узла (в Cloudflare облако выключить, «только DNS»).">
+        <Select value={mirror} onChange={(e) => { onMirror(e.target.value); setRes(null) }}>
+          <option value="">Напрямую на главный сервер (как сейчас)</option>
+          {(servers.data ?? []).filter((s) => s.managed).map((s) => <option key={s.id} value={s.id}>Через узел «{s.name}» ({s.address})</option>)}
+        </Select>
+      </Field>
+      {mirror && (
+        <Alert tone="warn">
+          После сохранения направьте A-запись домена <b>{domain}</b> на IP выбранного узла, а не главного сервера, и выключите у неё оранжевое облако Cloudflare. Потом нажмите «Проверить домен».
+        </Alert>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={() => void check()} disabled={busy}>{busy ? 'Проверяем…' : 'Проверить домен'}</Button>
         {res && <StatusChip tone={res.ok ? 'ok' : 'warn'}>{res.ok ? 'Отвечает' : 'Не готов'}</StatusChip>}

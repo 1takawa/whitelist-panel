@@ -150,6 +150,7 @@ export type SubSettings = {
   path: string
   domain: string
   moveToDomain: boolean // Happ is told to switch its saved address to the domain
+  mirrorServerId: string // a node that passes the domain on to the main server ("" = the domain points at the main server)
   uri: string
   // information
   encode: boolean

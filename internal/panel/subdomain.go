@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"io"
+	"net"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 )
@@ -33,7 +33,7 @@ type SubDomainCheck struct {
 
 // CheckSubDomain looks whether the domain points at this server and answers over HTTPS with a certificate the apps will
 // trust, as the panel on it. A domain that does not answer yet must not be given to the apps.
-func (s *Service) CheckSubDomain(ctx context.Context, domain string) (*SubDomainCheck, error) {
+func (s *Service) CheckSubDomain(ctx context.Context, domain, mirrorID string) (*SubDomainCheck, error) {
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	if domain == "" || !isHost(domain) {
 		return nil, invalid("введите домен, например subs.example.com")
@@ -45,12 +45,27 @@ func (s *Service) CheckSubDomain(ctx context.Context, domain string) (*SubDomain
 		return out, nil
 	}
 	out.Addresses = addrs
-	if ip, err := s.publicIP(ctx); err == nil && ip != "" {
-		out.Main = []string{ip}
-		if !slices.Contains(addrs, ip) {
-			out.Problem = "домен указывает на " + strings.Join(addrs, ", ") + ", а этот сервер — " + ip + ". Исправьте A-запись"
-			return out, nil
+	// Where the record has to point: at this server, or at the node that passes the domain on to it.
+	want, who := []string{}, "этот сервер"
+	if mirrorID != "" {
+		sv, err := s.Store.GetServer(ctx, mirrorID)
+		if err != nil {
+			return nil, invalid("узел не найден")
 		}
+		who = "узел «" + sv.Name + "»"
+		if net.ParseIP(sv.Address) != nil {
+			want = []string{sv.Address}
+		} else if ips, err := s.lookup(ctx, sv.Address); err == nil {
+			want = ips
+		}
+	} else if ip, err := s.publicIP(ctx); err == nil && ip != "" {
+		want = []string{ip}
+	}
+	out.Main = want
+	if len(want) > 0 && !sharesAny(addrs, want) {
+		out.Problem = "домен указывает на " + strings.Join(addrs, ", ") + ", а нужен адрес " + who + ": " + strings.Join(want, ", ") +
+			". Исправьте A-запись; если у неё включено оранжевое облако Cloudflare, выключите его (DNS only)"
+		return out, nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()

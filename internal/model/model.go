@@ -270,8 +270,11 @@ type SubSettings struct {
 	Domain string `json:"domain" bson:"domain"` // host used in subscription URLs instead of the panel domain
 	// MoveToDomain makes the panel tell Happ (the new-domain header) to switch its saved subscription address to Domain the
 	// next time it updates. Turn it on only when the domain already answers: the app would move to an address that is dead.
-	MoveToDomain bool   `json:"moveToDomain" bson:"moveToDomain"`
-	URI          string `json:"uri" bson:"uri"` // complete base URL override (for example behind a CDN or path prefix)
+	MoveToDomain bool `json:"moveToDomain" bson:"moveToDomain"`
+	// MirrorServerID is a node that passes the subscription domain on to this server: the domain's A record points at the
+	// node, whose address is reachable where the main server's is blocked. "" = the domain points at this server.
+	MirrorServerID string `json:"mirrorServerId" bson:"mirrorServerId"`
+	URI            string `json:"uri" bson:"uri"` // complete base URL override (for example behind a CDN or path prefix)
 
 	// Information.
 	Encode           bool   `json:"encode" bson:"encode"`                     // base64-encode the response body

@@ -66,7 +66,7 @@ func TestSNIScriptAddsDomainsToTheNodesNginxAndUndoesARejectedChange(t *testing.
 		return string(b)
 	}
 
-	out, err := runSNI(t, dir, []SNISite{{"b.example.com", 8445}, {"a.example.com", 8444}}, false)
+	out, err := runSNI(t, dir, []SNISite{{Domain: "b.example.com", Port: 8445}, {Domain: "a.example.com", Port: 8444}}, false)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -88,7 +88,7 @@ func TestSNIScriptAddsDomainsToTheNodesNginxAndUndoesARejectedChange(t *testing.
 	}
 
 	// Again with one site fewer: still one include of each, the removed domain is gone.
-	if out, err := runSNI(t, dir, []SNISite{{"b.example.com", 8445}}, false); err != nil {
+	if out, err := runSNI(t, dir, []SNISite{{Domain: "b.example.com", Port: 8445}}, false); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if strings.Contains(read(filepath.Join(dir, "sni", "sni-map.conf")), "a.example.com") || strings.Count(read(conf), "sni-map.conf") != 1 {
@@ -97,7 +97,7 @@ func TestSNIScriptAddsDomainsToTheNodesNginxAndUndoesARejectedChange(t *testing.
 
 	// nginx says no: everything is as it was before this call.
 	before := read(filepath.Join(dir, "sni", "sni-map.conf"))
-	out, err = runSNI(t, dir, []SNISite{{"c.example.com", 8446}}, true)
+	out, err = runSNI(t, dir, []SNISite{{Domain: "c.example.com", Port: 8446}}, true)
 	if err == nil || !strings.Contains(out, "nginx отклонил") || !strings.Contains(out, "unknown directive") {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -111,17 +111,32 @@ func TestSNIScriptRefusesAnUnknownLayoutAndBadInput(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "stream.conf"), []byte("stream_stuff;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runSNI(t, dir, []SNISite{{"a.example.com", 8444}}, false)
+	out, err := runSNI(t, dir, []SNISite{{Domain: "a.example.com", Port: 8444}}, false)
 	if err == nil || !strings.Contains(out, "не в формате установщика") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "stream.conf")); string(b) != "stream_stuff;\n" {
 		t.Fatal("a file in a layout we do not know is left alone")
 	}
-	if _, err := SNIScript([]SNISite{{"bad domain; rm -rf /", 8444}}); err == nil {
+	if _, err := SNIScript([]SNISite{{Domain: "bad domain; rm -rf /", Port: 8444}}); err == nil {
 		t.Fatal("domains are validated before they get into a script")
 	}
-	if _, err := SNIScript([]SNISite{{"a.example.com", 0}}); err == nil {
+	if _, err := SNIScript([]SNISite{{Domain: "a.example.com", Port: 0}}); err == nil {
 		t.Fatal("ports are validated")
+	}
+}
+
+func TestSNIScriptCanPassADomainOnToAnotherAddress(t *testing.T) {
+	script, err := SNIScript([]SNISite{{Domain: "a.example.com", Port: 8444}, {Domain: "subs.example.com", Upstream: "203.0.113.10:443"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(script, "a.example.com  c8444;") || !strings.Contains(script, "subs.example.com  fwd1;") || !strings.Contains(script, "upstream fwd1 { server 203.0.113.10:443; }") {
+		t.Fatalf("the domain goes to its own upstream, untouched:\n%s", script)
+	}
+	for _, bad := range []string{"example.com:443", "203.0.113.10", "203.0.113.10:443; }\n }", "1.2.3.4:99999x"} {
+		if _, err := SNIScript([]SNISite{{Domain: "subs.example.com", Upstream: bad}}); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
 	}
 }
