@@ -86,6 +86,7 @@ func (s *Service) ActivateClient(ctx context.Context, id string, in ActivateInpu
 		return nil, err
 	}
 	res := &ActivateResult{Client: &c, Applied: true, Renamed: c.Email != old.Email}
+	s.pushPaid(c, in.Days, !old.Trial && old.Status(now) == "active")
 	if res.Renamed {
 		if err := s.Store.RenameClientHistory(ctx, old.Email, c.Email); err != nil {
 			res.Warning = "имя изменено, но историю трафика перенести не удалось: " + err.Error()

@@ -10,6 +10,7 @@ type Item = { to: string; label: string; icon: IconName; end?: boolean }
 const main: Item[] = [
   { to: '/', label: 'Обзор', icon: 'grid', end: true },
   { to: '/clients', label: 'Клиенты', icon: 'users' },
+  { to: '/quick', label: 'Быстро', icon: 'bolt' },
   { to: '/inbounds', label: 'Подключения', icon: 'plug' },
   { to: '/servers', label: 'Серверы', icon: 'server' },
   { to: '/cascades', label: 'Каскады', icon: 'branch' },

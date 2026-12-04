@@ -235,8 +235,15 @@ func (s *Server) spa() http.Handler {
 				st, serr := f.Stat()
 				_ = f.Close()
 				if serr == nil && !st.IsDir() {
-					if strings.HasPrefix(name, "assets/") {
+					switch {
+					case strings.HasPrefix(name, "assets/"):
 						w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+					case name == "sw.js" || name == "manifest.webmanifest":
+						// The browser must look for a new service worker and manifest every time.
+						w.Header().Set("Cache-Control", "no-cache")
+						if name == "manifest.webmanifest" {
+							w.Header().Set("Content-Type", "application/manifest+json")
+						}
 					}
 					files.ServeHTTP(w, r)
 					return

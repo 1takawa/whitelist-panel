@@ -84,6 +84,11 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/telegram", ss(s.telegramStatus))
 	mux.HandleFunc("PUT /api/telegram", ss(s.telegramSave))
 	mux.HandleFunc("POST /api/telegram/test", ss(s.telegramTest))
+	mux.HandleFunc("GET /api/push", ss(s.pushInfo))
+	mux.HandleFunc("POST /api/push", ss(s.pushSubscribe))
+	mux.HandleFunc("PUT /api/push/{id}", ss(s.pushSetEvents))
+	mux.HandleFunc("POST /api/push/{id}/test", ss(s.pushTest))
+	mux.HandleFunc("DELETE /api/push/{id}", ss(s.pushDelete))
 
 	// The REG.RU account holds the panel's domain: connecting it and creating DNS records is session-only too.
 	mux.HandleFunc("GET /api/regru", ss(s.regruStatus))

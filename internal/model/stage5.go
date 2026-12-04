@@ -42,6 +42,34 @@ type Secrets struct {
 	// version the administrators were already told about in Telegram.
 	UpdateCheckedAt *time.Time `bson:"updateCheckedAt"`
 	UpdateNotified  string     `bson:"updateNotified"`
+	// Web Push to the administrators' phones (see PushDevice): the panel's VAPID key pair and the devices that asked for
+	// notifications. The keys are made on first use.
+	PushPrivateKey string       `bson:"pushPrivateKey"`
+	PushPublicKey  string       `bson:"pushPublicKey"`
+	PushDevices    []PushDevice `bson:"pushDevices"`
+}
+
+// Push events a device can ask for.
+const (
+	PushNewUser  = "user"  // a client was created
+	PushNewTrial = "trial" // a test (trial) client was created
+	PushPaid     = "paid"  // a payment started or extended a paid subscription
+)
+
+// PushEvents lists every event, in the order the settings show them.
+var PushEvents = []string{PushNewUser, PushNewTrial, PushPaid}
+
+// PushDevice is one phone or browser that receives notifications. ID is a short hash of the endpoint, so the page can
+// recognise its own device without the endpoint ever being returned by the API.
+type PushDevice struct {
+	ID        string     `bson:"id"`
+	Label     string     `bson:"label"`
+	Endpoint  string     `bson:"endpoint"`
+	P256dh    string     `bson:"p256dh"`
+	Auth      string     `bson:"auth"`
+	Events    []string   `bson:"events"`
+	CreatedAt time.Time  `bson:"createdAt"`
+	LastOKAt  *time.Time `bson:"lastOkAt"`
 }
 
 // TelegramSettings configure the administrators' bot. The bot token itself lives in Secrets. A running bot always

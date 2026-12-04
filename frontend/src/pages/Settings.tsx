@@ -5,7 +5,8 @@ import { Alert, Badge, Button, Card, CopyButton, Field, Hint, Input, PageHeader,
 import { ask } from '../components/confirm'
 import { useLoad } from '../hooks'
 import { formatDate } from '../lib'
-import type { ImportReport, RegRuCertificate, RegRuStatus, TelegramStatus, UpdateInfo } from '../types'
+import { currentSubscription, deviceId, disablePush, enablePush, isIOS, isStandalone, pushSupported } from '../push'
+import type { ImportReport, PushDevice, PushEvent, PushInfo, RegRuCertificate, RegRuStatus, TelegramStatus, UpdateInfo } from '../types'
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e))
 
@@ -14,6 +15,7 @@ type Note = { ok: boolean; text: string } | null
 const icons: Record<string, ReactNode> = {
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></>,
   key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 9-9M16 7l3 3" /></>,
+  bell: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>,
   bot: <><rect x="4" y="8" width="16" height="11" rx="3" /><path d="M12 4v4M9 13v1M15 13v1" /></>,
   refresh: <path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" />,
   chevron: <path d="m6 9 6 6 6-6" />,
@@ -217,6 +219,123 @@ function Bot() {
         <Button onClick={test} disabled={!st?.running}>Проверить</Button>
         <Button variant="primary" onClick={save} disabled={busy || bad}>{busy ? 'Сохраняем…' : 'Сохранить'}</Button>
       </div>
+    </Section>
+  )
+}
+
+// ---- notifications on the phone ----
+
+const PUSH_EVENTS: { id: PushEvent; label: string }[] = [
+  { id: 'user', label: 'Новый пользователь' },
+  { id: 'trial', label: 'Новая пробная подписка' },
+  { id: 'paid', label: 'Новая платная подписка' },
+]
+
+// Web Push: the installed panel (Home Screen on iPhone) or a browser gets a message for the chosen events.
+function Notifications() {
+  const info = useLoad<PushInfo>('/api/push')
+  const [mine, setMine] = useState<string | null>(null) // the id of this browser's subscription, if it has one
+  const [note, setNote] = useState<Note>(null)
+  const [busy, setBusy] = useState(false)
+  const supported = pushSupported()
+
+  useEffect(() => {
+    if (!supported) return
+    void currentSubscription()
+      .then((sub) => (sub ? deviceId(sub.endpoint) : null))
+      .then(setMine)
+      .catch(() => setMine(null))
+  }, [supported, info.data])
+
+  const devices = info.data?.devices ?? []
+  const here = devices.find((d) => d.id === mine)
+
+  async function turnOn() {
+    if (!info.data) return
+    setBusy(true)
+    setNote(null)
+    try {
+      const d = await enablePush(info.data.publicKey)
+      setMine(d.id)
+      await info.reload()
+      await api(`/api/push/${d.id}/test`, { method: 'POST' }).catch(() => undefined)
+      setNote({ ok: true, text: 'Включено. Должно прийти тестовое уведомление.' })
+    } catch (e) {
+      setNote({ ok: false, text: errText(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function setEvents(d: PushDevice, events: PushEvent[]) {
+    try {
+      await api(`/api/push/${d.id}`, { method: 'PUT', body: { events } })
+      await info.reload()
+    } catch (e) {
+      setNote({ ok: false, text: errText(e) })
+    }
+  }
+
+  async function test(d: PushDevice) {
+    setNote(null)
+    try {
+      await api(`/api/push/${d.id}/test`, { method: 'POST' })
+      setNote({ ok: true, text: 'Отправлено.' })
+    } catch (e) {
+      setNote({ ok: false, text: errText(e) })
+      await info.reload()
+    }
+  }
+
+  async function remove(d: PushDevice) {
+    if (d.id === mine) await disablePush(d.id)
+    else await api(`/api/push/${d.id}`, { method: 'DELETE' }).catch(() => undefined)
+    if (d.id === mine) setMine(null)
+    await info.reload()
+  }
+
+  return (
+    <Section icon="bell" title="Уведомления на телефоне" hint="Приходят в установленное приложение: новый пользователь, пробная и платная подписка.">
+      {!supported && (
+        <Alert tone="warn">
+          {isIOS() && !isStandalone()
+            ? 'На iPhone уведомления работают только в установленном приложении: откройте панель в Safari, нажмите «Поделиться» → «На экран «Домой»», запустите её с иконки и вернитесь сюда.'
+            : 'Этот браузер не поддерживает уведомления.'}
+        </Alert>
+      )}
+      {supported && !here && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="primary" onClick={turnOn} disabled={busy || !info.data}>{busy ? 'Включаем…' : 'Включить на этом устройстве'}</Button>
+          {typeof Notification !== 'undefined' && Notification.permission === 'denied' && <span className="text-xs text-danger">Запрещено в настройках телефона.</span>}
+        </div>
+      )}
+      <Message note={note} />
+      {devices.length > 0 && (
+        <ul className="mt-4 grid gap-3">
+          {devices.map((d) => (
+            <li key={d.id} className="rounded-xl border border-line p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  {d.label || 'Устройство'}
+                  {d.id === mine && <Badge tone="ok">это устройство</Badge>}
+                </div>
+                <div className="flex gap-2">
+                  <Button onClick={() => test(d)}>Проверить</Button>
+                  <Button onClick={() => remove(d)}>Отключить</Button>
+                </div>
+              </div>
+              <div className="mt-3 grid gap-2.5">
+                {PUSH_EVENTS.map((ev) => (
+                  <div key={ev.id} className="flex items-center justify-between gap-3 text-sm">
+                    <span>{ev.label}</span>
+                    <Switch label={ev.label} checked={d.events.includes(ev.id)} onChange={(on) => setEvents(d, on ? [...d.events, ev.id] : d.events.filter((x) => x !== ev.id))} />
+                  </div>
+                ))}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </Section>
   )
 }
@@ -664,6 +783,7 @@ export default function Settings() {
           <Database />
         </div>
         <Bot />
+        <Notifications />
       </div>
     </section>
   )

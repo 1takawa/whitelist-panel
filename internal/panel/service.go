@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -62,6 +63,7 @@ type Service struct {
 	GeoCountry func(ctx context.Context, host string) (string, error)
 	Installer  NodeInstaller   // SSH installation of nodes; nil means the real one (replaced in tests)
 	Routing    *routing.Source // RoscomVPN routing profiles; nil means the built-in copies only
+	PushHTTP   *http.Client    // client for Web Push requests; nil = a default one (tests aim it at a local server)
 	Update     *update.Updater // looks for newer releases and installs them; nil = not available here
 	// PanelHost is the domain the panel is served on (the host of PANEL_PUBLIC_URL), "" when it is not a domain name. It is
 	// the panel domain of the settings: no form, no imported file can say otherwise.
@@ -539,6 +541,7 @@ func (s *Service) CreateClient(ctx context.Context, c model.Client) (*model.Clie
 	if err := s.putClient(ctx, c); err != nil {
 		return nil, err
 	}
+	s.pushClientCreated(c)
 	return &c, wrapApply(s.applyLocked(ctx, false))
 }
 

@@ -545,3 +545,8 @@ export type RegRuStatus = {
 }
 export type RegRuDomain = { name: string; ip: string }
 export type RegRuGenerated = { domain: string; ip: string; created: boolean }
+
+// ---- notifications on the phone (Web Push) ----
+export type PushEvent = 'user' | 'trial' | 'paid'
+export type PushDevice = { id: string; label: string; events: PushEvent[]; createdAt: string; lastOkAt?: string }
+export type PushInfo = { publicKey: string; devices: PushDevice[] }

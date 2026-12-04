@@ -9,6 +9,7 @@ import Servers from './pages/Servers'
 import Inbounds from './pages/Inbounds'
 import Login from './pages/Login'
 import Overview from './pages/Overview'
+import Quick from './pages/Quick'
 import Settings from './pages/Settings'
 import Shell from './pages/Shell'
 import SubPage from './pages/SubPage'
@@ -26,6 +27,7 @@ export default function App() {
             <Route index element={<Overview />} />
             <Route path="inbounds" element={<Inbounds />} />
             <Route path="clients" element={<Clients />} />
+            <Route path="quick" element={<Quick />} />
             <Route path="servers" element={<Servers />} />
             <Route path="cascades" element={<Cascades />} />
             <Route path="nodes" element={<ExternalNodes />} />
